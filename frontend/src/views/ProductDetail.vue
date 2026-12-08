@@ -46,7 +46,8 @@
               <div class="flex gap-3">
                 <button
                   @click="doInteract('like')"
-                  class="inline-flex items-center gap-2 h-9 px-4 rounded-lg border text-sm font-medium transition-all duration-200 cursor-pointer"
+                  :disabled="pendingInteractions.has('like')"
+                  class="inline-flex items-center gap-2 h-9 px-4 rounded-lg border text-sm font-medium transition-all duration-200 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                   :class="detail.userLiked
                     ? 'border-gray-900 bg-gray-900 text-white'
                     : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'"
@@ -59,7 +60,8 @@
                 </button>
                 <button
                   @click="doInteract('favorite')"
-                  class="inline-flex items-center gap-2 h-9 px-4 rounded-lg border text-sm font-medium transition-all duration-200 cursor-pointer"
+                  :disabled="pendingInteractions.has('favorite')"
+                  class="inline-flex items-center gap-2 h-9 px-4 rounded-lg border text-sm font-medium transition-all duration-200 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                   :class="detail.userFavorited
                     ? 'border-gray-900 bg-gray-900 text-white'
                     : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'"
@@ -105,7 +107,8 @@
               </button>
               <button
                 @click="handleOffshelf"
-                class="flex-1 h-12 rounded-xl border border-gray-200 bg-white text-gray-600 text-sm font-semibold hover:bg-gray-50 active:scale-[0.98] transition-all duration-200 cursor-pointer flex items-center justify-center gap-2"
+                :disabled="offshelfPending"
+                class="flex-1 h-12 rounded-xl border border-gray-200 bg-white text-gray-600 text-sm font-semibold hover:bg-gray-50 active:scale-[0.98] transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait"
               >
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
@@ -335,6 +338,8 @@ const submitting = ref(false)
 const orderVisible = ref(false)
 const orderLoading = ref(false)
 const orderForm = reactive({ productId: null, addressId: null, deliveryMethod: '面交', remark: '' })
+const pendingInteractions = reactive(new Set())
+const offshelfPending = ref(false)
 
 const rootComments = computed(() => comments.value.filter(c => !c.parent_id))
 const totalCount = computed(() => comments.value.length)
@@ -377,17 +382,59 @@ const loadAddresses = async () => {
   }
 }
 
+const INTERACTION_META = {
+  like: { flag: 'userLiked', count: 'like_count' },
+  favorite: { flag: 'userFavorited', count: 'favorite_count' },
+  want: { flag: 'userWanted', count: 'want_count' },
+}
+
+function setInteractionState(type, active) {
+  const d = detail.value
+  const meta = INTERACTION_META[type]
+  if (!d || !meta) return
+  if (!d.interactions) d.interactions = { like_count: 0, favorite_count: 0, want_count: 0 }
+  d[meta.flag] = active
+  d.interactions[meta.count] = Math.max(
+    0,
+    Number(d.interactions[meta.count] || 0) + (active ? 1 : -1),
+  )
+}
+
 const doInteract = async (type) => {
   if (!userStore.token) {
     ElMessage.warning('请先登录')
     return
   }
+  if (pendingInteractions.has(type)) return
+
+  const d = detail.value
+  const meta = INTERACTION_META[type]
+  if (!d || !meta) return
+
+  const prevActive = Boolean(d[meta.flag])
+  const prevCount = Number(d.interactions?.[meta.count] || 0)
+  const nextActive = !prevActive
+
+  pendingInteractions.add(type)
+  setInteractionState(type, nextActive)
   try {
-    await interactProduct(route.params.id, type)
-    const res = await getProductDetail(route.params.id)
-    detail.value = res.data
+    const res = await interactProduct(route.params.id, type)
+    const serverActive = Boolean(res.data)
+    if (serverActive !== nextActive) {
+      // 本地状态和服务端不一致时，以服务端为准
+      const current = Number(d.interactions?.[meta.count] || 0)
+      d[meta.flag] = serverActive
+      d.interactions[meta.count] = Math.max(
+        0,
+        current + (serverActive ? 1 : 0) - (nextActive ? 1 : 0),
+      )
+    }
   } catch (e) {
+    d[meta.flag] = prevActive
+    d.interactions[meta.count] = prevCount
     ElMessage.error(e.message || '操作失败')
+  } finally {
+    pendingInteractions.delete(type)
   }
 }
 
@@ -479,15 +526,26 @@ const submitOrder = async () => {
 }
 
 const handleOffshelf = async () => {
+  if (offshelfPending.value) return
   try {
     await ElMessageBox.confirm('确认下架此商品？', '提示', { type: 'warning' })
-    await offshelfProduct(detail.value.product.id)
+  } catch {
+    return
+  }
+
+  const product = detail.value?.product
+  if (!product) return
+  const prevStatus = product.status
+  offshelfPending.value = true
+  product.status = 0
+  try {
+    await offshelfProduct(product.id)
     ElMessage.success('已下架')
-    await loadDetail()
   } catch (e) {
-    if (e !== 'cancel') {
-      ElMessage.error(e.message || '操作失败')
-    }
+    product.status = prevStatus
+    ElMessage.error(e.message || '操作失败')
+  } finally {
+    offshelfPending.value = false
   }
 }
 

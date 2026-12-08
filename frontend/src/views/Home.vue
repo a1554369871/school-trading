@@ -731,6 +731,7 @@ const categories = ref([]);
 const loading = ref(false);
 const page = ref(1);
 const favoritedSet = ref(new Set());
+const favoritePending = ref(new Set());
 const categoryScrollRef = ref(null);
 
 function scrollCategories(direction) {
@@ -809,17 +810,36 @@ async function toggleFavorite(e, product) {
     router.push("/login");
     return;
   }
+  if (favoritePending.value.has(product.id)) return;
+
+  const wasFavorite = favoritedSet.value.has(product.id);
+  const optimistic = new Set(favoritedSet.value);
+  if (wasFavorite) optimistic.delete(product.id);
+  else optimistic.add(product.id);
+  favoritedSet.value = optimistic;
+
+  const pending = new Set(favoritePending.value);
+  pending.add(product.id);
+  favoritePending.value = pending;
+
   try {
-    await interactProduct(product.id, "favorite");
-    const s = new Set(favoritedSet.value);
-    if (s.has(product.id)) {
-      s.delete(product.id);
-    } else {
-      s.add(product.id);
+    const res = await interactProduct(product.id, "favorite");
+    const active = Boolean(res.data);
+    if (active !== !wasFavorite) {
+      const corrected = new Set(favoritedSet.value);
+      if (active) corrected.add(product.id);
+      else corrected.delete(product.id);
+      favoritedSet.value = corrected;
     }
-    favoritedSet.value = s;
   } catch {
-    // ignore
+    const reverted = new Set(favoritedSet.value);
+    if (wasFavorite) reverted.add(product.id);
+    else reverted.delete(product.id);
+    favoritedSet.value = reverted;
+  } finally {
+    const next = new Set(favoritePending.value);
+    next.delete(product.id);
+    favoritePending.value = next;
   }
 }
 

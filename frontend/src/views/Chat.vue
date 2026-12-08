@@ -141,6 +141,17 @@ function formatMsgTime(time) {
   return d.toLocaleDateString('zh-CN') + ' ' + d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 }
 
+function clearLocalUnread(userId) {
+  const chat = recentChats.value.find(c => c.other_id === userId)
+  if (chat) chat.unread_count = 0
+}
+
+function markReadInBackground(userId) {
+  markConversationRead(userId).catch(() => {
+    // 已读状态由服务端异步落库，失败时下次刷新会自然校正
+  })
+}
+
 async function fetchRecentChats() {
   try {
     const res = await getRecentChats()
@@ -162,10 +173,14 @@ function subscribeRealtime() {
       { event: 'INSERT', schema: 'public', table: 'messages', filter: `receiver_id=eq.${uid}` },
       async (payload) => {
         const incoming = payload.new
-        if (targetUserId.value && incoming.sender_id === targetUserId.value) {
+        const isCurrent = targetUserId.value && incoming.sender_id === targetUserId.value
+        if (isCurrent) {
           await fetchConversation(targetUserId.value)
+          clearLocalUnread(targetUserId.value)
+          markReadInBackground(targetUserId.value)
         }
         await fetchRecentChats()
+        if (isCurrent) clearLocalUnread(targetUserId.value)
       },
     )
     .subscribe()
@@ -176,8 +191,8 @@ async function openChat(userId, nickname, avatar) {
   targetNickname.value = nickname
   targetAvatar.value = avatar || ''
   await fetchConversation(userId)
-  await markConversationRead(userId)
-  await fetchRecentChats()
+  clearLocalUnread(userId)
+  markReadInBackground(userId)
 }
 
 async function fetchConversation(userId) {
@@ -203,17 +218,24 @@ async function handleSend() {
     await sendMessage({ receiverId: targetUserId.value, content: newMessage.value.trim() })
     newMessage.value = ''
     await fetchConversation(targetUserId.value)
-    await fetchRecentChats()
+    fetchRecentChats()
   } catch (e) {
     console.error('发送失败:', e)
   }
 }
 
-watch(() => route.params.userId, (newVal) => {
+watch(() => route.params.userId, async (newVal) => {
   if (newVal) {
     const userId = String(newVal)
     targetUserId.value = userId
-    fetchConversation(userId)
+    const chat = recentChats.value.find(c => c.other_id === userId)
+    if (chat) {
+      targetNickname.value = chat.other_nickname || ''
+      targetAvatar.value = chat.other_avatar || ''
+    }
+    await fetchConversation(userId)
+    clearLocalUnread(userId)
+    markReadInBackground(userId)
   }
 })
 
@@ -227,7 +249,8 @@ onMounted(async () => {
       targetAvatar.value = chat.other_avatar || ''
     }
     await fetchConversation(targetUserId.value)
-    await markConversationRead(targetUserId.value)
+    clearLocalUnread(targetUserId.value)
+    markReadInBackground(targetUserId.value)
   }
   subscribeRealtime()
 })

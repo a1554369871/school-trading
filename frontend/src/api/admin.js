@@ -170,8 +170,13 @@ export async function deleteAdminComment(id) {
 }
 
 export async function updateProductStatus(id, status) {
-  const { error } = await supabase.from('products').update({ status }).eq('id', id)
+  const { data, error } = await supabase
+    .from('products')
+    .update({ status })
+    .eq('id', id)
+    .select('id')
   raise(error, '操作失败')
+  if (!data?.length) throw new Error('商品不存在或无权操作')
   return ok(null)
 }
 

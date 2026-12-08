@@ -57,6 +57,30 @@ npm run dev
 
 打开 <http://localhost:3000>，先注册一个账号，再登录验证。
 
+### 用 Docker 本地测试（不部署）
+
+先在项目根目录创建 `.env`（已被 `.gitignore` 忽略）：
+
+```env
+VITE_SUPABASE_URL=https://你的项目.supabase.co
+VITE_SUPABASE_ANON_KEY=你的 anon public key
+VITE_BASE=/
+```
+
+然后：
+
+```bash
+docker compose up --build
+```
+
+打开 <http://localhost:8080>。这是生产构建 + Nginx，和 GitHub Pages 上的静态站点行为基本一致，用来验证页面和 Supabase 交互。
+
+停止：
+
+```bash
+docker compose down
+```
+
 ### 设置管理员
 
 注册后，在 Supabase SQL Editor 执行（把用户名换成你的）：

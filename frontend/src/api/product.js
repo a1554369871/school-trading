@@ -66,27 +66,57 @@ export function searchProducts(params = {}) {
   return queryProducts(params)
 }
 
+const VIEW_TTL = 30 * 60 * 1000
+
+function shouldCountView(id) {
+  try {
+    const key = `product-view:${id}`
+    const last = Number(sessionStorage.getItem(key) || 0)
+    if (Date.now() - last < VIEW_TTL) return false
+    sessionStorage.setItem(key, String(Date.now()))
+    return true
+  } catch {
+    return true
+  }
+}
+
 /** 商品详情：商品 + 卖家 + 互动计数 + 当前用户状态 */
 export async function getProductDetail(id) {
-  await supabase.rpc('increment_view', { p_product_id: Number(id) })
+  const countView = shouldCountView(id)
+  if (countView) {
+    // 浏览数不阻塞详情展示，失败也不影响页面
+    supabase.rpc('increment_view', { p_product_id: Number(id) }).then(
+      () => {},
+      () => {},
+    )
+  }
 
-  const { data: row, error } = await supabase
-    .from('products')
-    .select(PRODUCT_SELECT)
-    .eq('id', id)
-    .single()
+  const [{ data: row, error }, uid] = await Promise.all([
+    supabase
+      .from('products')
+      .select(PRODUCT_SELECT)
+      .eq('id', id)
+      .single(),
+    currentUserId(),
+  ])
   raise(error, '商品不存在')
 
   const product = mapProduct(row)
 
-  const [{ data: seller }, { data: counts }, uid] = await Promise.all([
+  const [{ data: seller }, { data: counts }, { data: mine }] = await Promise.all([
     supabase
       .from('profiles')
       .select('id, nickname, avatar')
       .eq('id', row.user_id)
       .maybeSingle(),
     supabase.rpc('product_interaction_counts', { p_product_id: Number(id) }),
-    currentUserId(),
+    uid
+      ? supabase
+          .from('interactions')
+          .select('type')
+          .eq('user_id', uid)
+          .eq('product_id', id)
+      : Promise.resolve({ data: [] }),
   ])
 
   const stat = (Array.isArray(counts) ? counts[0] : counts) || {}
@@ -99,21 +129,14 @@ export async function getProductDetail(id) {
   let userLiked = false
   let userFavorited = false
   let userWanted = false
-  if (uid) {
-    const { data: mine } = await supabase
-      .from('interactions')
-      .select('type')
-      .eq('user_id', uid)
-      .eq('product_id', id)
-    ;(mine || []).forEach((item) => {
-      if (item.type === 'like') userLiked = true
-      if (item.type === 'favorite') userFavorited = true
-      if (item.type === 'want') userWanted = true
-    })
-  }
+  ;(mine || []).forEach((item) => {
+    if (item.type === 'like') userLiked = true
+    if (item.type === 'favorite') userFavorited = true
+    if (item.type === 'want') userWanted = true
+  })
 
   return ok({
-    product: { ...product, viewCount: (product.viewCount || 0) + 1 },
+    product: { ...product, viewCount: (product.viewCount || 0) + (countView ? 1 : 0) },
     seller: seller ? { id: seller.id, nickname: seller.nickname, avatar: seller.avatar } : null,
     interactions,
     userLiked,
@@ -169,15 +192,25 @@ export async function updateProduct(id, data) {
 }
 
 export async function updateProductStatus(id, status) {
-  const { error } = await supabase.from('products').update({ status }).eq('id', id)
+  const { data, error } = await supabase
+    .from('products')
+    .update({ status })
+    .eq('id', id)
+    .select('id')
   raise(error, '操作失败')
+  if (!data?.length) throw new Error('商品不存在或无权操作')
   return ok(null)
 }
 
 /** 下架：只改状态，商品仍保留在“我的发布”里 */
 export async function offshelfProduct(id) {
-  const { error } = await supabase.from('products').update({ status: 0 }).eq('id', id)
+  const { data, error } = await supabase
+    .from('products')
+    .update({ status: 0 })
+    .eq('id', id)
+    .select('id')
   raise(error, '操作失败')
+  if (!data?.length) throw new Error('商品不存在或无权操作')
   return ok(null)
 }
 

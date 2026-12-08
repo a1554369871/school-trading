@@ -55,21 +55,29 @@ async function load() {
   } catch { /* ignore */ }
 }
 
-async function markRead(id) {
-  try {
-    await markAsRead(id)
-    await load()
-    userStore.fetchUnreadCount()
-  } catch { /* ignore */ }
+function markRead(id) {
+  const item = notifications.value.find(n => n.id === id)
+  if (!item || item.isRead) return
+
+  item.isRead = 1
+  userStore.setUnreadCount(userStore.unreadCount - 1)
+  markAsRead(id).catch(() => {
+    item.isRead = 0
+    userStore.setUnreadCount(userStore.unreadCount + 1)
+  })
 }
 
-async function markAll() {
-  try {
-    await markAllAsRead()
-    ElMessage.success('已全部标为已读')
-    await load()
-    userStore.setUnreadCount(0)
-  } catch { /* ignore */ }
+function markAll() {
+  const unread = notifications.value.filter(n => !n.isRead)
+  if (!unread.length) return
+
+  unread.forEach((n) => { n.isRead = 1 })
+  userStore.setUnreadCount(0)
+  ElMessage.success('已全部标为已读')
+  markAllAsRead().catch(() => {
+    unread.forEach((n) => { n.isRead = 0 })
+    userStore.fetchUnreadCount()
+  })
 }
 
 async function handleDelete(id) {

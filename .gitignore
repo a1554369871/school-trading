@@ -23,6 +23,9 @@ backend/uploads/
 *.iml
 .vscode/
 
+# ---------- OpenChamber 本地会话文件 ----------
+.openchamber/
+
 # ---------- 操作系统 ----------
 .DS_Store
 Thumbs.db

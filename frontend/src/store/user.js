@@ -73,6 +73,10 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
+  function setUnreadCount(value) {
+    unreadCount.value = Math.max(0, Number(value) || 0)
+  }
+
   async function fetchUnreadCount() {
     try {
       const res = await getUnreadCount()
@@ -105,6 +109,7 @@ export const useUserStore = defineStore('user', () => {
     register,
     fetchUserInfo,
     fetchUnreadCount,
+    setUnreadCount,
     logout,
   }
 })

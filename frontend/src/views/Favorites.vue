@@ -97,6 +97,7 @@
 import { ref, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { getMyFavorites, interactProduct } from "@/api/product";
+import { ElMessage } from "element-plus";
 
 const router = useRouter();
 const products = ref([]);
@@ -104,11 +105,24 @@ const loading = ref(true);
 
 async function removeFavorite(e, product) {
   e.stopPropagation();
+  const index = products.value.findIndex((p) => p.id === product.id);
+  if (index < 0) return;
+
+  const removed = products.value[index];
+  const restore = () => {
+    const next = [...products.value];
+    next.splice(Math.min(index, next.length), 0, removed);
+    products.value = next;
+  };
+
+  products.value = products.value.filter((p) => p.id !== product.id);
+
   try {
-    await interactProduct(product.id, "favorite");
-    products.value = products.value.filter((p) => p.id !== product.id);
+    const res = await interactProduct(product.id, "favorite");
+    if (Boolean(res.data)) restore();
   } catch {
-    // ignore
+    restore();
+    ElMessage.error("取消收藏失败");
   }
 }
 
